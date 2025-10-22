@@ -31,6 +31,9 @@
 (define-data-var airdrop-active bool false)
 (define-data-var airdrop-end-block uint u0)
 (define-data-var max-claims-per-address uint u1)
+(define-data-var multiplier-enabled bool false)
+(define-data-var base-multiplier uint u100)
+(define-data-var multiplier-increment uint u10)
 
 (define-map claimed-addresses
     principal
@@ -79,6 +82,21 @@
         max-claims: (var-get max-claims-per-address),
         can-claim: (< (has-claimed address) (var-get max-claims-per-address)),
     }
+)
+
+(define-read-only (calculate-multiplier (claim-count uint))
+    (let (
+            (multiplier-value (+ (var-get base-multiplier) (* claim-count (var-get multiplier-increment))))
+        )
+        (if (var-get multiplier-enabled)
+            multiplier-value
+            u100
+        )
+    )
+)
+
+(define-read-only (apply-multiplier (amount uint) (multiplier uint))
+    (/ (* amount multiplier) u100)
 )
 
 (define-private (combine-hashes
@@ -134,6 +152,9 @@
         (total-amount uint)
         (end-block uint)
         (max-claims uint)
+        (enable-multiplier bool)
+        (base-mult uint)
+        (mult-increment uint)
     )
     (begin
         (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
@@ -141,12 +162,16 @@
         (asserts! (> total-amount u0) ERR_INVALID_AMOUNT)
         (asserts! (> end-block burn-block-height) ERR_INVALID_AMOUNT)
         (asserts! (> max-claims u0) ERR_INVALID_AMOUNT)
+        (asserts! (>= base-mult u100) ERR_INVALID_AMOUNT)
 
         (var-set merkle-root root)
         (var-set token-contract (contract-of token-contract-address))
         (var-set total-airdrop-amount total-amount)
         (var-set airdrop-end-block end-block)
         (var-set max-claims-per-address max-claims)
+        (var-set multiplier-enabled enable-multiplier)
+        (var-set base-multiplier base-mult)
+        (var-set multiplier-increment mult-increment)
         (var-set airdrop-active true)
 
         (ok true)
@@ -162,6 +187,8 @@
             (recipient tx-sender)
             (current-claims (has-claimed recipient))
             (max-claims (var-get max-claims-per-address))
+            (multiplier (calculate-multiplier current-claims))
+            (final-amount (apply-multiplier amount multiplier))
         )
         (asserts! (var-get airdrop-active) ERR_AIRDROP_NOT_ACTIVE)
         (asserts! (<= burn-block-height (var-get airdrop-end-block))
@@ -173,19 +200,19 @@
         )
         (asserts! (verify-merkle-proof proof recipient amount) ERR_INVALID_PROOF)
         (asserts!
-            (<= (+ (var-get claimed-amount) amount)
+            (<= (+ (var-get claimed-amount) final-amount)
                 (var-get total-airdrop-amount)
             )
             ERR_INSUFFICIENT_BALANCE
         )
 
         (map-set claimed-addresses recipient (+ current-claims u1))
-        (var-set claimed-amount (+ (var-get claimed-amount) amount))
+        (var-set claimed-amount (+ (var-get claimed-amount) final-amount))
 
-        (match (contract-call? token transfer amount (as-contract tx-sender) recipient
+        (match (contract-call? token transfer final-amount (as-contract tx-sender) recipient
             none
         )
-            success (ok amount)
+            success (ok final-amount)
             error
             ERR_TRANSFER_FAILED
         )
@@ -258,6 +285,25 @@
     )
 )
 
+(define-public (update-multiplier-settings (enable-mult bool) (base-mult uint) (mult-inc uint))
+    (begin
+        (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+        (asserts! (>= base-mult u100) ERR_INVALID_AMOUNT)
+        (var-set multiplier-enabled enable-mult)
+        (var-set base-multiplier base-mult)
+        (var-set multiplier-increment mult-inc)
+        (ok true)
+    )
+)
+
+(define-read-only (get-multiplier-info)
+    {
+        enabled: (var-get multiplier-enabled),
+        base-multiplier: (var-get base-multiplier),
+        increment-per-claim: (var-get multiplier-increment),
+    }
+)
+
 (define-read-only (get-airdrop-info)
     {
         merkle-root: (var-get merkle-root),
@@ -272,6 +318,9 @@
             (- (var-get airdrop-end-block) burn-block-height)
             u0
         ),
+        multiplier-enabled: (var-get multiplier-enabled),
+        base-multiplier: (var-get base-multiplier),
+        multiplier-increment: (var-get multiplier-increment),
     }
 )
 
