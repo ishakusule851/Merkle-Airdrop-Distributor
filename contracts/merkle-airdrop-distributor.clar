@@ -23,6 +23,7 @@
 (define-constant ERR_TRANSFER_FAILED (err u106))
 (define-constant ERR_AIRDROP_ENDED (err u107))
 (define-constant ERR_INVALID_AMOUNT (err u108))
+(define-constant ERR_NO_DELEGATE (err u109))
 
 (define-data-var merkle-root (buff 32) 0x0000000000000000000000000000000000000000000000000000000000000000)
 (define-data-var token-contract principal 'SP000000000000000000002Q6VF78)
@@ -42,6 +43,11 @@
 (define-map airdrop-amounts
     principal
     uint
+)
+
+(define-map claim-delegates
+    principal
+    principal
 )
 
 (define-read-only (get-merkle-root)
@@ -215,6 +221,54 @@
             success (ok final-amount)
             error
             ERR_TRANSFER_FAILED
+        )
+    )
+)
+
+(define-public (set-claim-delegate (delegate principal))
+    (begin
+        (map-set claim-delegates tx-sender delegate)
+        (ok true)
+    )
+)
+
+(define-public (clear-claim-delegate)
+    (begin
+        (map-delete claim-delegates tx-sender)
+        (ok true)
+    )
+)
+
+(define-read-only (get-claim-delegate (recipient principal))
+    (map-get? claim-delegates recipient)
+)
+
+(define-public (claim-for
+        (token <sip010-trait>)
+        (proof (list 20 (buff 32)))
+        (recipient principal)
+        (amount uint)
+    )
+    (let (
+            (current-claims (has-claimed recipient))
+            (max-claims (var-get max-claims-per-address))
+            (multiplier (calculate-multiplier current-claims))
+            (final-amount (apply-multiplier amount multiplier))
+            (dg (map-get? claim-delegates recipient))
+        )
+        (asserts! (not (is-eq dg none)) ERR_NO_DELEGATE)
+        (asserts! (is-eq (unwrap-panic dg) tx-sender) ERR_UNAUTHORIZED)
+        (asserts! (var-get airdrop-active) ERR_AIRDROP_NOT_ACTIVE)
+        (asserts! (<= burn-block-height (var-get airdrop-end-block)) ERR_AIRDROP_ENDED)
+        (asserts! (< current-claims max-claims) ERR_ALREADY_CLAIMED)
+        (asserts! (is-eq (contract-of token) (var-get token-contract)) ERR_UNAUTHORIZED)
+        (asserts! (verify-merkle-proof proof recipient amount) ERR_INVALID_PROOF)
+        (asserts! (<= (+ (var-get claimed-amount) final-amount) (var-get total-airdrop-amount)) ERR_INSUFFICIENT_BALANCE)
+        (map-set claimed-addresses recipient (+ current-claims u1))
+        (var-set claimed-amount (+ (var-get claimed-amount) final-amount))
+        (match (contract-call? token transfer final-amount (as-contract tx-sender) recipient none)
+            success (ok final-amount)
+            error ERR_TRANSFER_FAILED
         )
     )
 )
