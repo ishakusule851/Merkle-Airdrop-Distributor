@@ -391,3 +391,41 @@
         not-expired: (<= burn-block-height (var-get airdrop-end-block)),
     }
 )
+  
+(define-read-only (get-direct-allocation (recipient principal))
+    (default-to u0 (map-get? airdrop-amounts recipient))
+)
+
+(define-public (set-direct-allocation (recipient principal) (amount uint))
+    (begin
+        (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+        (asserts! (> amount u0) ERR_INVALID_AMOUNT)
+        (map-set airdrop-amounts recipient amount)
+        (ok true)
+    )
+)
+
+(define-public (claim-direct (token <sip010-trait>))
+    (let (
+            (recipient tx-sender)
+            (allowance (default-to u0 (map-get? airdrop-amounts recipient)))
+            (current-claims (has-claimed recipient))
+            (max-claims (var-get max-claims-per-address))
+            (multiplier (calculate-multiplier current-claims))
+            (final-amount (apply-multiplier allowance multiplier))
+        )
+        (asserts! (var-get airdrop-active) ERR_AIRDROP_NOT_ACTIVE)
+        (asserts! (<= burn-block-height (var-get airdrop-end-block)) ERR_AIRDROP_ENDED)
+        (asserts! (< current-claims max-claims) ERR_ALREADY_CLAIMED)
+        (asserts! (is-eq (contract-of token) (var-get token-contract)) ERR_UNAUTHORIZED)
+        (asserts! (> allowance u0) ERR_INVALID_AMOUNT)
+        (asserts! (<= (+ (var-get claimed-amount) final-amount) (var-get total-airdrop-amount)) ERR_INSUFFICIENT_BALANCE)
+        (map-delete airdrop-amounts recipient)
+        (map-set claimed-addresses recipient (+ current-claims u1))
+        (var-set claimed-amount (+ (var-get claimed-amount) final-amount))
+        (match (contract-call? token transfer final-amount (as-contract tx-sender) recipient none)
+            success (ok final-amount)
+            error ERR_TRANSFER_FAILED
+        )
+    )
+)
