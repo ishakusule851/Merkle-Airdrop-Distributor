@@ -24,6 +24,7 @@
 (define-constant ERR_AIRDROP_ENDED (err u107))
 (define-constant ERR_INVALID_AMOUNT (err u108))
 (define-constant ERR_NO_DELEGATE (err u109))
+(define-constant ERR_INVALID_TOKEN (err u110))
 
 (define-data-var merkle-root (buff 32) 0x0000000000000000000000000000000000000000000000000000000000000000)
 (define-data-var token-contract principal 'SP000000000000000000002Q6VF78)
@@ -236,6 +237,17 @@
     (begin
         (map-delete claim-delegates tx-sender)
         (ok true)
+    )
+)
+
+(define-public (recover-foreign-token (token <sip010-trait>) (recipient principal) (amount uint))
+    (begin
+        (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+        (asserts! (not (is-eq (contract-of token) (var-get token-contract))) ERR_INVALID_TOKEN)
+        (match (contract-call? token transfer amount (as-contract tx-sender) recipient none)
+            success (ok amount)
+            error ERR_TRANSFER_FAILED
+        )
     )
 )
 
