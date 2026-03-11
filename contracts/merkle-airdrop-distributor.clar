@@ -403,7 +403,7 @@
         not-expired: (<= burn-block-height (var-get airdrop-end-block)),
     }
 )
-  
+
 (define-read-only (get-direct-allocation (recipient principal))
     (default-to u0 (map-get? airdrop-amounts recipient))
 )
@@ -439,5 +439,34 @@
             success (ok final-amount)
             error ERR_TRANSFER_FAILED
         )
+    )
+)
+
+(define-read-only (get-account-overview (account principal))
+    (let (
+            (claimed-count (has-claimed account))
+            (max-claims (var-get max-claims-per-address))
+            (direct-allocation (default-to u0 (map-get? airdrop-amounts account)))
+            (delegate (map-get? claim-delegates account))
+            (remaining-claims (if (> max-claims claimed-count) (- max-claims claimed-count) u0))
+            (multiplier (calculate-multiplier claimed-count))
+        )
+        {
+            account: account,
+            claimed-count: claimed-count,
+            max-claims: max-claims,
+            remaining-claims: remaining-claims,
+            direct-allocation: direct-allocation,
+            has-direct-allocation: (> direct-allocation u0),
+            delegate: delegate,
+            has-delegate: (not (is-eq delegate none)),
+            is-active: (var-get airdrop-active),
+            end-block: (var-get airdrop-end-block),
+            blocks-remaining: (if (> (var-get airdrop-end-block) burn-block-height)
+                (- (var-get airdrop-end-block) burn-block-height)
+                u0
+            ),
+            multiplier: multiplier,
+        }
     )
 )
